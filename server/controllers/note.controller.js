@@ -2,6 +2,7 @@ const path = require("path");
 const fs = require("fs");
 const Note = require("../models/note.model");
 const User = require("../models/user.model");
+const Report = require("../models/report.model");
 
 function parseTags(body) {
   if (Array.isArray(body.tags)) return body.tags.map(String).filter(Boolean);
@@ -158,6 +159,62 @@ async function downloadNote(req, res, next) {
   }
 }
 
+async function viewNote(req, res, next) {
+  try {
+    const note = await Note.findById(req.params.id);
+    if (!note) {
+      return res.status(404).json({ message: "Note not found" });
+    }
+
+    const rel = note.fileUrl.replace(/^\/+/, "");
+    const abs = path.join(__dirname, "..", rel);
+    const uploadRoot = path.join(__dirname, "..", "uploads", "notes");
+    if (!abs.startsWith(uploadRoot) || !fs.existsSync(abs)) {
+      return res.status(404).json({ message: "File not found" });
+    }
+
+    const filename = path.basename(abs);
+    res.setHeader("Content-Type", "application/pdf");
+    // Use inline so browsers render the PDF viewer instead of forcing download.
+    res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
+    fs.createReadStream(abs).pipe(res);
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function reportNote(req, res, next) {
+  try {
+    const { reason } = req.body;
+    const cleanReason = String(reason || "").trim();
+    if (!cleanReason) {
+      return res.status(400).json({ message: "Reason is required" });
+    }
+
+    const note = await Note.findById(req.params.id);
+    if (!note) {
+      return res.status(404).json({ message: "Note not found" });
+    }
+
+    try {
+      await Report.create({
+        noteId: req.params.id,
+        userId: req.user._id,
+        reason: cleanReason,
+      });
+    } catch (err) {
+      if (err && err.code === 11000) {
+        return res.status(400).json({ message: "You already reported this note" });
+      }
+      throw err;
+    }
+
+    res.status(201).json({ message: "Report submitted" });
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function likeNote(req, res, next) {
   try {
     const note = await Note.findById(req.params.id);
@@ -220,6 +277,8 @@ module.exports = {
   updateNote,
   deleteNote,
   downloadNote,
+  viewNote,
+  reportNote,
   likeNote,
   searchNotes,
   filterNotes,
