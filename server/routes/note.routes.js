@@ -17,6 +17,8 @@ router.get("/search", noteController.searchNotes);
 router.get("/filter", noteController.filterNotes);
 router.get("/download/:id", noteController.downloadNote);
 router.post("/:id/like", authenticate, noteController.likeNote);
+router.get("/view/:id", noteController.viewNote);
+router.post("/:id/report", authenticate, noteController.reportNote);
 router.get("/:id", noteController.getNote);
 router.put("/:id", authenticate, noteController.updateNote);
 router.delete("/:id", authenticate, noteController.deleteNote);

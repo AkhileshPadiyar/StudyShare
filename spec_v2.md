@@ -248,6 +248,7 @@ GET /api/notes/filter?branch=&semester=&subject=
 - Keep controllers clean
 - Use middleware for auth & roles
 - Keep schema extensible
+- a proper .env file for all confidential keys
 
 ---
 

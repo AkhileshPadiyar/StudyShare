@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import api, { getApiBase } from "../api/axios.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import ReportModal from "../components/ReportModal.jsx";
+import { isDownloaded, markDownloaded } from "../utils/downloadHistory.js";
 
 export default function NoteDetail() {
   const { id } = useParams();
@@ -13,8 +15,12 @@ export default function NoteDetail() {
   const [text, setText] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportMsg, setReportMsg] = useState("");
+  const [downloaded, setDownloaded] = useState(() => isDownloaded(id));
 
   const downloadHref = `${getApiBase()}/notes/download/${id}`;
+  const viewHref = `${getApiBase()}/notes/view/${id}`;
 
   async function load() {
     setLoading(true);
@@ -26,6 +32,7 @@ export default function NoteDetail() {
       ]);
       setNote(noteRes.data.note);
       setComments(comRes.data.comments || []);
+      setDownloaded(isDownloaded(id));
     } catch (err) {
       setError(err.response?.data?.message || "Failed to load note");
     } finally {
@@ -91,6 +98,25 @@ export default function NoteDetail() {
     }
   }
 
+  function handleDownloadClick() {
+    markDownloaded(id);
+    setDownloaded(true);
+  }
+
+  function handleReportClick() {
+    if (!user) {
+      navigate("/login", { state: { from: { pathname: `/notes/${id}` } } });
+      return;
+    }
+    setReportMsg("");
+    setReportOpen(true);
+  }
+
+  async function submitReport(reason) {
+    await api.post(`/notes/${id}/report`, { reason });
+    setReportMsg("Thanks! Your report has been submitted.");
+  }
+
   if (loading) {
     return <p className="px-4 py-10 text-slate-600">Loading…</p>;
   }
@@ -153,10 +179,21 @@ export default function NoteDetail() {
       <div className="mt-8 flex flex-wrap gap-3">
         <a
           href={downloadHref}
+          onClick={handleDownloadClick}
           className="rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
         >
           Download PDF
         </a>
+        {downloaded && (
+          <a
+            href={viewHref}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+          >
+            View PDF
+          </a>
+        )}
         <button
           type="button"
           onClick={handleLike}
@@ -173,7 +210,20 @@ export default function NoteDetail() {
             Delete note
           </button>
         )}
+        <button
+          type="button"
+          onClick={handleReportClick}
+          className="rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+        >
+          Report
+        </button>
       </div>
+
+      {reportMsg && (
+        <div className="mt-6 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+          {reportMsg}
+        </div>
+      )}
 
       {error && (
         <div className="mt-6 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -245,6 +295,13 @@ export default function NoteDetail() {
           )}
         </ul>
       </section>
+
+      <ReportModal
+        open={reportOpen}
+        noteTitle={note?.title}
+        onClose={() => setReportOpen(false)}
+        onSubmit={submitReport}
+      />
     </div>
   );
 }

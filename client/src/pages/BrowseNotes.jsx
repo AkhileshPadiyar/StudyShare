@@ -1,8 +1,13 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import api from "../api/axios.js";
+import { Link, useNavigate } from "react-router-dom";
+import api, { getApiBase } from "../api/axios.js";
+import ReportModal from "../components/ReportModal.jsx";
+import { getDownloadedNoteIds } from "../utils/downloadHistory.js";
+import { useAuth } from "../context/AuthContext.jsx";
 
 export default function BrowseNotes() {
+  const navigate = useNavigate();
+  const { user } = useAuth();
   const [notes, setNotes] = useState([]);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState("");
@@ -10,6 +15,28 @@ export default function BrowseNotes() {
   const [semester, setSemester] = useState("");
   const [subject, setSubject] = useState("");
   const [error, setError] = useState("");
+  const [downloadedIds, setDownloadedIds] = useState(new Set());
+
+  const [reportOpen, setReportOpen] = useState(false);
+  const [reportNoteId, setReportNoteId] = useState(null);
+  const [reportNoteTitle, setReportNoteTitle] = useState("");
+  const [reportMsg, setReportMsg] = useState("");
+
+  function openReport(noteId, noteTitle) {
+    if (!user) {
+      navigate("/login", { state: { from: { pathname: "/notes" } } });
+      return;
+    }
+    setReportNoteId(noteId);
+    setReportNoteTitle(noteTitle || "");
+    setReportMsg("");
+    setReportOpen(true);
+  }
+
+  async function submitReport(reason) {
+    await api.post(`/notes/${reportNoteId}/report`, { reason });
+    setReportMsg("Thanks! Your report has been submitted.");
+  }
 
   async function loadAll() {
     setLoading(true);
@@ -26,6 +53,7 @@ export default function BrowseNotes() {
 
   useEffect(() => {
     loadAll();
+    setDownloadedIds(getDownloadedNoteIds());
   }, []);
 
   async function handleSearch(e) {
@@ -138,6 +166,12 @@ export default function BrowseNotes() {
         </div>
       )}
 
+      {reportMsg && (
+        <div className="mt-6 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+          {reportMsg}
+        </div>
+      )}
+
       {loading ? (
         <p className="mt-8 text-slate-600">Loading…</p>
       ) : notes.length === 0 ? (
@@ -158,16 +192,42 @@ export default function BrowseNotes() {
                   {n.downloads} downloads
                 </p>
               </div>
-              <Link
-                to={`/notes/${n._id}`}
-                className="shrink-0 text-sm font-medium text-brand-600 hover:underline"
-              >
-                View →
-              </Link>
+              <div className="mt-2 flex flex-col items-start gap-2 sm:mt-0 sm:items-end">
+                {downloadedIds.has(String(n._id)) && (
+                  <a
+                    href={`${getApiBase()}/notes/view/${n._id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                  >
+                    View PDF
+                  </a>
+                )}
+                <Link
+                  to={`/notes/${n._id}`}
+                  className="shrink-0 text-sm font-medium text-brand-600 hover:underline"
+                >
+                  View →
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => openReport(n._id, n.title)}
+                  className="shrink-0 text-sm font-medium text-amber-700 hover:underline"
+                >
+                  Report
+                </button>
+              </div>
             </li>
           ))}
         </ul>
       )}
+
+      <ReportModal
+        open={reportOpen}
+        noteTitle={reportNoteTitle}
+        onClose={() => setReportOpen(false)}
+        onSubmit={submitReport}
+      />
     </div>
   );
 }
