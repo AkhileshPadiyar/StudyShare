@@ -5,6 +5,25 @@ const Comment = require("../models/comment.model");
 const fs = require("fs");
 const path = require("path");
 
+async function getDownloads(req, res, next) {
+  try {
+    const user = await User.findById(req.user._id).select("downloadedNotes");
+    if (!user) {
+      return res.status(404).json({ message: "User not found" });
+    }
+    const ids = user.downloadedNotes || [];
+    if (ids.length === 0) {
+      return res.json({ notes: [] });
+    }
+    const notes = await Note.find({ _id: { $in: ids } })
+      .sort({ createdAt: -1 })
+      .populate("uploadedBy", "name username");
+    res.json({ notes });
+  } catch (err) {
+    next(err);
+  }
+}
+
 async function getUser(req, res, next) {
   try {
     const user = await User.findById(req.params.id).select("-password");
@@ -62,6 +81,9 @@ async function deleteUser(req, res, next) {
       return res.status(404).json({ message: "User not found" });
     }
 
+    const noteIdList = await Note.find({ uploadedBy: targetId }).distinct("_id");
+    await User.updateMany({}, { $pull: { downloadedNotes: { $in: noteIdList } } });
+
     const notes = await Note.find({ uploadedBy: targetId });
     const uploadRoot = path.join(__dirname, "..", "uploads", "notes");
     for (const note of notes) {
@@ -84,4 +106,4 @@ async function deleteUser(req, res, next) {
   }
 }
 
-module.exports = { getUser, updateUser, deleteUser };
+module.exports = { getDownloads, getUser, updateUser, deleteUser };

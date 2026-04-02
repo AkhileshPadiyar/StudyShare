@@ -20,4 +20,26 @@ async function authenticate(req, res, next) {
   }
 }
 
-module.exports = { authenticate };
+async function optionalAuthenticate(req, res, next) {
+  try {
+    const header = req.headers.authorization;
+    if (!header || !header.startsWith("Bearer ")) {
+      req.user = undefined;
+      return next();
+    }
+    const token = header.slice(7);
+    const decoded = verifyToken(token);
+    const user = await User.findById(decoded.sub).select("-password");
+    if (!user) {
+      req.user = undefined;
+      return next();
+    }
+    req.user = user;
+    next();
+  } catch {
+    req.user = undefined;
+    next();
+  }
+}
+
+module.exports = { authenticate, optionalAuthenticate };

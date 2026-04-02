@@ -7,6 +7,8 @@ import Login from "./pages/Login.jsx";
 import NoteDetail from "./pages/NoteDetail.jsx";
 import Register from "./pages/Register.jsx";
 import UploadNotes from "./pages/UploadNotes.jsx";
+import MyDownloads from "./pages/MyDownloads.jsx";
+import MyUploads from "./pages/MyUploads.jsx";
 
 export default function App() {
   return (
@@ -32,6 +34,22 @@ export default function App() {
             element={
               <PrivateRoute roles={["contributor", "admin"]}>
                 <UploadNotes />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/downloads"
+            element={
+              <PrivateRoute>
+                <MyDownloads />
+              </PrivateRoute>
+            }
+          />
+          <Route
+            path="/my-uploads"
+            element={
+              <PrivateRoute roles={["contributor", "admin"]}>
+                <MyUploads />
               </PrivateRoute>
             }
           />

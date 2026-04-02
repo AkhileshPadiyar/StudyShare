@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import api, { getApiBase } from "../api/axios.js";
+import api from "../api/axios.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import ReportModal from "../components/ReportModal.jsx";
-import { isDownloaded, markDownloaded } from "../utils/downloadHistory.js";
+import { downloadNotePdf, openNotePdfInNewTab } from "../utils/pdfApi.js";
 
 export default function NoteDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
 
   const [note, setNote] = useState(null);
   const [comments, setComments] = useState([]);
@@ -17,10 +17,13 @@ export default function NoteDetail() {
   const [error, setError] = useState("");
   const [reportOpen, setReportOpen] = useState(false);
   const [reportMsg, setReportMsg] = useState("");
-  const [downloaded, setDownloaded] = useState(() => isDownloaded(id));
+  const [pdfBusy, setPdfBusy] = useState(false);
 
-  const downloadHref = `${getApiBase()}/notes/download/${id}`;
-  const viewHref = `${getApiBase()}/notes/view/${id}`;
+  const hasDownloaded = useMemo(() => {
+    const ids = user?.downloadedNoteIds;
+    if (!ids || !Array.isArray(ids)) return false;
+    return ids.includes(String(id));
+  }, [user, id]);
 
   async function load() {
     setLoading(true);
@@ -32,7 +35,6 @@ export default function NoteDetail() {
       ]);
       setNote(noteRes.data.note);
       setComments(comRes.data.comments || []);
-      setDownloaded(isDownloaded(id));
     } catch (err) {
       setError(err.response?.data?.message || "Failed to load note");
     } finally {
@@ -98,9 +100,37 @@ export default function NoteDetail() {
     }
   }
 
-  function handleDownloadClick() {
-    markDownloaded(id);
-    setDownloaded(true);
+  async function handleDownloadPdf() {
+    if (!user) {
+      navigate("/login", { state: { from: { pathname: `/notes/${id}` } } });
+      return;
+    }
+    setPdfBusy(true);
+    setError("");
+    try {
+      await downloadNotePdf(id, `${note?.title || "note"}.pdf`);
+      await refreshUser();
+    } catch (err) {
+      setError(err.response?.data?.message || "Download failed");
+    } finally {
+      setPdfBusy(false);
+    }
+  }
+
+  async function handleViewPdf() {
+    if (!user) {
+      navigate("/login", { state: { from: { pathname: `/notes/${id}` } } });
+      return;
+    }
+    setPdfBusy(true);
+    setError("");
+    try {
+      await openNotePdfInNewTab(id);
+    } catch (err) {
+      setError(err.response?.data?.message || "Could not open PDF");
+    } finally {
+      setPdfBusy(false);
+    }
   }
 
   function handleReportClick() {
@@ -177,22 +207,23 @@ export default function NoteDetail() {
       )}
 
       <div className="mt-8 flex flex-wrap gap-3">
-        <a
-          href={downloadHref}
-          onClick={handleDownloadClick}
-          className="rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700"
+        <button
+          type="button"
+          disabled={pdfBusy}
+          onClick={handleDownloadPdf}
+          className="rounded-md bg-brand-600 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-700 disabled:opacity-60"
         >
-          Download PDF
-        </a>
-        {downloaded && (
-          <a
-            href={viewHref}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+          {user ? "Download PDF" : "Log in to download"}
+        </button>
+        {user && hasDownloaded && (
+          <button
+            type="button"
+            disabled={pdfBusy}
+            onClick={handleViewPdf}
+            className="rounded-md border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
           >
             View PDF
-          </a>
+          </button>
         )}
         <button
           type="button"

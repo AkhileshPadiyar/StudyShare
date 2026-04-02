@@ -50,7 +50,40 @@ async function uploadNote(req, res, next) {
 
 async function listNotes(req, res, next) {
   try {
-    const notes = await Note.find()
+    const populateUploader = { path: "uploadedBy", select: "name username" };
+    const sort = { createdAt: -1 };
+
+    const user = req.user;
+    const hasProfile =
+      user &&
+      typeof user.branch === "string" &&
+      user.branch.trim() !== "" &&
+      user.semester != null &&
+      !Number.isNaN(Number(user.semester));
+
+    if (hasProfile) {
+      let notes = await Note.find({
+        branch: user.branch.trim(),
+        semester: Number(user.semester),
+      })
+        .sort(sort)
+        .populate(populateUploader);
+      if (notes.length === 0) {
+        notes = await Note.find().sort(sort).populate(populateUploader);
+      }
+      return res.json({ notes });
+    }
+
+    const notes = await Note.find().sort(sort).populate(populateUploader);
+    res.json({ notes });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function myUploads(req, res, next) {
+  try {
+    const notes = await Note.find({ uploadedBy: req.user._id })
       .sort({ createdAt: -1 })
       .populate("uploadedBy", "name username");
     res.json({ notes });
@@ -83,12 +116,9 @@ async function updateNote(req, res, next) {
       return res.status(403).json({ message: "Forbidden" });
     }
 
-    const { title, description, subject, branch, semester, tags } = req.body;
+    const { title, description, tags } = req.body;
     if (title != null) note.title = title;
     if (description != null) note.description = description;
-    if (subject != null) note.subject = subject;
-    if (branch != null) note.branch = branch;
-    if (semester != null) note.semester = Number(semester);
     if (tags !== undefined) note.tags = parseTags({ tags });
 
     await note.save();
@@ -125,7 +155,9 @@ async function deleteNote(req, res, next) {
       { _id: note.uploadedBy, uploadsCount: { $gt: 0 } },
       { $inc: { uploadsCount: -1 } }
     );
-    await Note.findByIdAndDelete(note._id);
+    const deletedId = note._id;
+    await Note.findByIdAndDelete(deletedId);
+    await User.updateMany({}, { $pull: { downloadedNotes: deletedId } });
 
     res.json({ message: "Note deleted" });
   } catch (err) {
@@ -149,6 +181,8 @@ async function downloadNote(req, res, next) {
 
     note.downloads += 1;
     await note.save();
+
+    await User.updateOne({ _id: req.user._id }, { $addToSet: { downloadedNotes: note._id } });
 
     const filename = path.basename(abs);
     res.setHeader("Content-Type", "application/pdf");
@@ -273,6 +307,7 @@ async function filterNotes(req, res, next) {
 module.exports = {
   uploadNote,
   listNotes,
+  myUploads,
   getNote,
   updateNote,
   deleteNote,

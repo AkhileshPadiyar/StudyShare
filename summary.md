@@ -8,9 +8,9 @@ This document describes the **StudyShare** full-stack application end-to-end: pu
 
 - **Name:** StudyShare  
 - **Purpose:** A centralized **student notes sharing** web app for a single institution (per spec assumptions).  
-- **Phase 1 scope:** Authentication, **role-based access**, **PDF upload/download**, **search & filter**, **likes** and **comments**.  
+- **Phase 1 scope:** Authentication, **role-based access**, **PDF upload/download**, **search & filter**, **likes** and **comments**, **download history** (`User.downloadedNotes`), **personalized browse** (branch/semester for logged-in users, with fallback), **My uploads** / **My downloads** pages, **metadata-only note edits** for contributors, plus **report** and **inline PDF view** endpoints from earlier iterations.  
 - **Language:** **JavaScript only** (no TypeScript).  
-- **Source of truth:** Requirements live in `spec_v2.md` at the repo root; implementation follows that spec.
+- **Source of truth:** Base requirements in **`spec_v2.md`**; usability updates in **`spec_v3.md`** (download history array, personalized list, contributor upload management).
 
 ---
 
@@ -30,7 +30,7 @@ This document describes the **StudyShare** full-stack application end-to-end: pu
 
 - **`server/`** — REST API (MVC-style: `models`, `controllers`, `routes`, `middlewares`, `utils`, `config`).  
 - **`client/`** — Single-page React app (`src/pages`, `src/api`, `src/context`, `src/components`).  
-- **`spec_v2.md`** — Original system specification.  
+- **`spec_v2.md`** / **`spec_v3.md`** — System specifications (v3 extends v2).  
 - **`README.md`** — Short setup and run instructions.
 
 ---
@@ -44,6 +44,7 @@ This document describes the **StudyShare** full-stack application end-to-end: pu
 - **Routes:** Mount under `/api/auth`, `/api/users`, `/api/notes`, `/api/comments`.  
 - **Middlewares:**  
   - **Authentication:** Validates JWT, loads user (without password), attaches `req.user`.  
+  - **`optionalAuthenticate`:** If a valid Bearer token is present, attaches `req.user`; if missing or invalid, continues without error (used for `GET /api/notes` personalization).
   - **Authorization:** `authorizeRoles(...roles)` — returns 403 if `req.user.role` is not in the list.  
   - **Upload:** Multer saves files with naming pattern **`timestamp_originalfilename`** (sanitized).  
   - **Errors:** Central handler for validation, duplicate key, cast errors, Multer errors, generic 500.
@@ -52,7 +53,8 @@ This document describes the **StudyShare** full-stack application end-to-end: pu
 
 - **Axios instance** with `baseURL` from `VITE_API_URL` (default `http://localhost:5000/api`).  
 - **JWT** stored in **`localStorage` key `token`**, sent as `Authorization: Bearer <token>`.  
-- **`AuthProvider`** loads `/auth/me` on mount if a token exists; exposes `user`, `login`, `register`, `logout`.  
+- **`AuthProvider`** loads `/auth/me` on mount if a token exists; exposes `user`, `login`, `register`, `logout`, `refreshUser`.  
+- **`user.downloadedNoteIds`** is returned from auth endpoints for UI gating (see **View PDF** after downloading).
 - **`PrivateRoute`** wraps protected pages: redirects to `/login` if not authenticated; optional **role whitelist** (e.g. upload only for contributor/admin).
 
 ### 4.3 CORS
@@ -65,8 +67,8 @@ This document describes the **StudyShare** full-stack application end-to-end: pu
 
 | Role | Capabilities (implemented) |
 |------|---------------------------|
-| **student** | Browse/search/filter notes, download PDFs, like notes, post/delete **own** comments. |
-| **contributor** | Everything **student** can do **plus** upload notes, edit/delete **own** notes. |
+| **student** | Browse/search/filter notes, **download** PDFs (JWT required), **view** PDFs via authenticated blob request, like notes, post/delete **own** comments, **My downloads** page. |
+| **contributor** | Everything **student** can do **plus** upload notes, **My uploads** list, **edit metadata** (title, description, tags only), delete **own** notes. |
 | **admin** | Can **delete any note**; **delete any user** (admin route); **delete any comment**; **update any user** including role (via user update API). Registration does **not** create admins — only `student` or `contributor` via register. |
 
 **Registration:** Users choose **student** or **contributor** at signup. **Admin** must be assigned in the database or by an existing admin via `PUT /api/users/:id`.
@@ -77,8 +79,9 @@ This document describes the **StudyShare** full-stack application end-to-end: pu
 
 ### 6.1 Users
 
-- Fields include: `name`, `email` (unique), `password` (hashed), `username` (unique), `role` (`student` | `contributor` | `admin`), `branch`, `semester`, `uploadsCount`, timestamps.  
-- **`uploadsCount`** is incremented when a contributor uploads a note and decremented when a note is deleted (with a guard so it does not go below zero).
+- Fields include: `name`, `email` (unique), `password` (hashed), `username` (unique), `role` (`student` | `contributor` | `admin`), `branch`, `semester`, `uploadsCount`, **`downloadedNotes`** (array of `ObjectId` refs to `Note`, append-on-download with `$addToSet`), timestamps.  
+- **`uploadsCount`** is incremented when a contributor uploads a note and decremented when a note is deleted (with a guard so it does not go below zero).  
+- When a **note is deleted**, that note id is **`$pull`ed** from every user’s `downloadedNotes`. Admin **delete user** also clears `downloadedNotes` for notes being removed in bulk.
 
 ### 6.2 Notes
 
@@ -90,11 +93,15 @@ This document describes the **StudyShare** full-stack application end-to-end: pu
 - `noteId`, `userId`, `comment` text, timestamps.  
 - Indexed on `noteId` for listing.
 
-### 6.4 Ratings (Phase 2 ready)
+### 6.4 Reports (moderation support)
+
+- Collection **`reports`**: `noteId`, `userId`, `reason`, timestamps; unique `(noteId, userId)` so a user cannot report the same note twice.
+
+### 6.5 Ratings (Phase 2 ready)
 
 - Schema exists: `noteId`, `userId`, `rating` (1–5), unique pair `(noteId, userId)`. **No public API wired in Phase 1.**
 
-### 6.5 Relations (summary)
+### 6.6 Relations (summary)
 
 - **Note → User** via `uploadedBy`.  
 - **Comment → Note** and **Comment → User** via `noteId` and `userId`.  
@@ -114,9 +121,9 @@ Base path: **`/api`**. Unless stated, **JSON** body; responses use `{ message }`
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/register` | No | Register; body: `name`, `email`, `password`, `username`, optional `branch`, `semester`, `role` (`student` or `contributor`). Returns `token` + `user`. |
-| POST | `/login` | No | Body: `email`, `password`. Returns `token` + `user`. |
-| GET | `/me` | **Bearer JWT** | Returns current user profile (no password). |
+| POST | `/register` | No | Register; body: `name`, `email`, `password`, `username`, optional `branch`, `semester`, `role` (`student` or `contributor`). Returns `token` + `user` (**includes `downloadedNoteIds`**). |
+| POST | `/login` | No | Body: `email`, `password`. Returns `token` + `user` (**includes `downloadedNoteIds`**). |
+| GET | `/me` | **Bearer JWT** | Returns current user profile (no password), **including `downloadedNoteIds`**. |
 
 **JWT payload** includes user id (as `sub`) and role; expiry from `JWT_EXPIRES_IN` (default 7 days).
 
@@ -124,25 +131,29 @@ Base path: **`/api`**. Unless stated, **JSON** body; responses use `{ message }`
 
 | Method | Path | Auth | Roles / rules |
 |--------|------|------|----------------|
+| GET | `/downloads` | Yes | **Logged-in user** — returns notes referenced in **`downloadedNotes`**, newest first, populated uploader summary. |
 | GET | `/:id` | No | Public user profile (password omitted). |
 | PUT | `/:id` | Yes | **Owner** can update self; **admin** can update anyone (including `role`). |
-| DELETE | `/:id` | Yes | **Admin only** — deletes user, their notes (and files), their comments. |
+| DELETE | `/:id` | Yes | **Admin only** — deletes user, their notes (and files), their comments; clears **`downloadedNotes`** references to those notes on all users. |
 
 ### 7.4 Notes (`/api/notes`)
 
-**Route order matters** on the server: specific paths (`/upload`, `/search`, `/filter`, `/download/:id`, `/:id/like`) are registered **before** `/:id`.
+**Route order matters** on the server: static segments (`/upload`, `/search`, `/filter`, `/my-uploads`, `/download/:id`, `/view/:id`, …) are registered **before** `GET /:id`.
 
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
 | POST | `/upload` | Yes | **Contributor or admin**. `multipart/form-data`: field **`file`** (PDF), plus `title`, `subject`, `branch`, `semester`, optional `description`, `tags` (string or array). |
 | GET | `/search` | No | Query: `?q=` — searches title, description, subject, tags (regex, case-insensitive). |
 | GET | `/filter` | No | Query: `branch`, `semester`, `subject` (subject partial match). |
-| GET | `/download/:id` | No | Streams PDF; **increments `downloads`**. |
+| GET | `/my-uploads` | Yes | **Contributor or admin** — notes where `uploadedBy` is the current user. |
+| GET | `/download/:id` | Yes | Streams PDF as **attachment**; **increments `downloads`**; **`$addToSet`** on current user’s **`downloadedNotes`**. |
+| GET | `/view/:id` | Yes | Streams PDF as **inline** (browser viewer); **does not** increment `downloads`. |
+| POST | `/:id/report` | Yes | Body: `{ reason }` — persists to **`reports`** collection (duplicate per user+note rejected). |
 | POST | `/:id/like` | Yes | Increments `likes` by 1. |
 | GET | `/:id` | No | Single note with populated uploader. |
-| PUT | `/:id` | Yes | **Owner only** — update metadata (not necessarily file). |
-| DELETE | `/:id` | Yes | **Owner or admin** — deletes file from disk and note document; adjusts uploader `uploadsCount`. |
-| GET | `/` | No | List all notes (newest first), uploader summary populated. |
+| PUT | `/:id` | Yes | **Owner only** — **metadata only (v3): `title`, `description`, `tags`**; file cannot be changed; `subject` / `branch` / `semester` on body are ignored. |
+| DELETE | `/:id` | Yes | **Owner or admin** — deletes file from disk and note document; adjusts uploader `uploadsCount`; **`$pull`s** note id from all users’ **`downloadedNotes`**. |
+| GET | `/` | Optional JWT | **With valid JWT** and non-empty **branch** + numeric **semester**: list matching notes; **if none**, fall back to **all** notes. **Without JWT** (or incomplete profile): **all** notes, newest first. Uses **`optionalAuthenticate`**. |
 
 ### 7.5 Comments (`/api/comments`)
 
@@ -171,13 +182,15 @@ Base path: **`/api`**. Unless stated, **JSON** body; responses use `{ message }`
 | `/` | All | Redirects to `/notes`. |
 | `/login` | Public | Login form → stores token, redirects (e.g. dashboard). |
 | `/register` | Public | Register with role student/contributor. |
-| `/notes` | Public | Browse all; **search** (`/notes/search`) and **filter** (`/notes/filter`). |
-| `/notes/:id` | Public | Note detail: metadata, **download** link (hits API download URL), **like** (requires login), **comments** list and form. Delete note if owner/admin. |
+| `/notes` | Public (browse) | Lists notes; **logged-in** users get **personalized** default list from API (see above). **Search/filter** use separate endpoints. |
+| `/notes/:id` | Public | Note detail: **Download PDF** / **View PDF** use **Axios + blob** so JWT is sent (`<a href>` not used). View shows after id is in **`user.downloadedNoteIds`**. Like/comments/report require login as before. |
 | `/dashboard` | **Logged in** | Welcome + role, uploads count, branch, semester, shortcuts. |
+| `/downloads` | **Logged in** | **My downloads** — `GET /api/users/downloads`. |
+| `/my-uploads` | **Contributor or admin** | **My uploads** — `GET /api/notes/my-uploads`; **Edit metadata** modal → `PUT /api/notes/:id`. |
 | `/upload` | **Contributor or admin** | Multipart upload form. |
 | `*` | All | Redirect to `/notes`. |
 
-**UI:** Tailwind-based layout; navbar shows Browse, Dashboard (if logged in), Upload (if contributor/admin), Login/Register or Logout.
+**UI:** Tailwind-based layout; navbar shows Browse, Dashboard, **My downloads** (if logged in), **My uploads** + Upload (if contributor/admin), Login/Register or Logout. **`client/src/utils/pdfApi.js`** centralizes authenticated PDF blob download/view.
 
 ---
 
@@ -221,7 +234,8 @@ Base path: **`/api`**. Unless stated, **JSON** body; responses use `{ message }`
 - Passwords are **hashed** (bcrypt); not returned from API.  
 - **JWT** required for protected routes; invalid/expired token → **401**.  
 - Wrong role → **403** where `authorizeRoles` applies.  
-- **Download** is intentionally **unauthenticated** in the current implementation (direct link works); download still increments the counter.  
+- **Download** and **inline view** PDF routes require **JWT**; the SPA uses **Axios** (`responseType: blob`) because a plain `<a href>` cannot send `Authorization` headers.  
+- **Download** increments the note counter and appends the note id to **`User.downloadedNotes`** (`$addToSet`).  
 - **Like** increments a counter only (no per-user deduplication in the schema — Phase 1 simplicity).  
 - **Admin** capabilities are enforced on the server (not only hidden in the UI).
 
@@ -249,7 +263,7 @@ A: **Contributor** and **admin** only (`POST /api/notes/upload`).
 A: On disk under `server/uploads/notes/`, served under `/uploads/...`.
 
 **Q: What collections exist?**  
-A: Users, Notes, Comments, Ratings (schema only for ratings).
+A: Users, Notes, Comments, Reports, Ratings (schema only for ratings).
 
 **Q: How do search and filter differ?**  
 A: Search uses a single `q` across title/description/subject/tags; filter uses `branch`, `semester`, `subject` as separate query params.
@@ -259,4 +273,4 @@ A: No — only `student` or `contributor` at registration.
 
 ---
 
-*End of summary. For line-level behavior, see `spec_v2.md` and the source under `server/` and `client/`.*
+*End of summary. For line-level behavior, see `spec_v2.md`, **`spec_v3.md`**, and the source under `server/` and `client/`.*

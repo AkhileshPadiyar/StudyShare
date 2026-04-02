@@ -14,6 +14,7 @@ const userSchema = new mongoose.Schema(
     branch: { type: String, default: "" },
     semester: { type: Number, default: 1 },
     uploadsCount: { type: Number, default: 0 },
+    downloadedNotes: [{ type: mongoose.Schema.Types.ObjectId, ref: "Note" }],
   },
   { timestamps: true }
 );

@@ -2,6 +2,21 @@ const bcrypt = require("bcryptjs");
 const User = require("../models/user.model");
 const { signToken } = require("../utils/jwt.util");
 
+function userResponsePayload(userDoc) {
+  const downloadedNoteIds = (userDoc.downloadedNotes || []).map((id) => String(id));
+  return {
+    id: userDoc._id,
+    name: userDoc.name,
+    email: userDoc.email,
+    username: userDoc.username,
+    role: userDoc.role,
+    branch: userDoc.branch,
+    semester: userDoc.semester,
+    uploadsCount: userDoc.uploadsCount,
+    downloadedNoteIds,
+  };
+}
+
 async function register(req, res, next) {
   try {
     const { name, email, password, username, branch, semester, role } = req.body;
@@ -33,16 +48,7 @@ async function register(req, res, next) {
     const token = signToken({ sub: user._id.toString(), role: user.role });
     res.status(201).json({
       token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        username: user.username,
-        role: user.role,
-        branch: user.branch,
-        semester: user.semester,
-        uploadsCount: user.uploadsCount,
-      },
+      user: userResponsePayload(user),
     });
   } catch (err) {
     next(err);
@@ -69,16 +75,7 @@ async function login(req, res, next) {
     const token = signToken({ sub: user._id.toString(), role: user.role });
     res.json({
       token,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        username: user.username,
-        role: user.role,
-        branch: user.branch,
-        semester: user.semester,
-        uploadsCount: user.uploadsCount,
-      },
+      user: userResponsePayload(user),
     });
   } catch (err) {
     next(err);
@@ -88,14 +85,7 @@ async function login(req, res, next) {
 async function me(req, res) {
   res.json({
     user: {
-      id: req.user._id,
-      name: req.user.name,
-      email: req.user.email,
-      username: req.user.username,
-      role: req.user.role,
-      branch: req.user.branch,
-      semester: req.user.semester,
-      uploadsCount: req.user.uploadsCount,
+      ...userResponsePayload(req.user),
       createdAt: req.user.createdAt,
     },
   });

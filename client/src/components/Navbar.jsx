@@ -24,10 +24,20 @@ export default function Navbar() {
               Dashboard
             </NavLink>
           )}
-          {user && (user.role === "contributor" || user.role === "admin") && (
-            <NavLink to="/upload" className={linkClass}>
-              Upload
+          {user && (
+            <NavLink to="/downloads" className={linkClass}>
+              My downloads
             </NavLink>
+          )}
+          {user && (user.role === "contributor" || user.role === "admin") && (
+            <>
+              <NavLink to="/my-uploads" className={linkClass}>
+                My uploads
+              </NavLink>
+              <NavLink to="/upload" className={linkClass}>
+                Upload
+              </NavLink>
+            </>
           )}
         </nav>
         <div className="flex items-center gap-2">

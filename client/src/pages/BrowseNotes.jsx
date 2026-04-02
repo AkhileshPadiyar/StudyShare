@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import api, { getApiBase } from "../api/axios.js";
+import api from "../api/axios.js";
 import ReportModal from "../components/ReportModal.jsx";
-import { getDownloadedNoteIds } from "../utils/downloadHistory.js";
 import { useAuth } from "../context/AuthContext.jsx";
+import { openNotePdfInNewTab } from "../utils/pdfApi.js";
 
 export default function BrowseNotes() {
   const navigate = useNavigate();
@@ -15,12 +15,18 @@ export default function BrowseNotes() {
   const [semester, setSemester] = useState("");
   const [subject, setSubject] = useState("");
   const [error, setError] = useState("");
-  const [downloadedIds, setDownloadedIds] = useState(new Set());
+  const [pdfBusyId, setPdfBusyId] = useState(null);
 
   const [reportOpen, setReportOpen] = useState(false);
   const [reportNoteId, setReportNoteId] = useState(null);
   const [reportNoteTitle, setReportNoteTitle] = useState("");
   const [reportMsg, setReportMsg] = useState("");
+
+  const downloadedSet = useMemo(() => {
+    const ids = user?.downloadedNoteIds;
+    if (!ids || !Array.isArray(ids)) return new Set();
+    return new Set(ids.map(String));
+  }, [user]);
 
   function openReport(noteId, noteTitle) {
     if (!user) {
@@ -53,7 +59,6 @@ export default function BrowseNotes() {
 
   useEffect(() => {
     loadAll();
-    setDownloadedIds(getDownloadedNoteIds());
   }, []);
 
   async function handleSearch(e) {
@@ -88,10 +93,29 @@ export default function BrowseNotes() {
     }
   }
 
+  async function handleViewPdf(noteId) {
+    if (!user) {
+      navigate("/login", { state: { from: { pathname: "/notes" } } });
+      return;
+    }
+    setPdfBusyId(String(noteId));
+    setError("");
+    try {
+      await openNotePdfInNewTab(noteId);
+    } catch (err) {
+      setError(err.response?.data?.message || "Could not open PDF");
+    } finally {
+      setPdfBusyId(null);
+    }
+  }
+
   return (
     <div className="mx-auto max-w-5xl px-4 py-10">
       <h1 className="text-2xl font-semibold text-slate-900">Browse notes</h1>
-      <p className="mt-1 text-slate-600">Search by keyword or filter by branch, semester, and subject.</p>
+      <p className="mt-1 text-slate-600">
+        Search by keyword or filter by branch, semester, and subject. When signed in, the list is personalized to your
+        profile (empty result falls back to all notes).
+      </p>
 
       <div className="mt-8 space-y-6">
         <form onSubmit={handleSearch} className="flex flex-col gap-2 sm:flex-row sm:items-end">
@@ -193,15 +217,15 @@ export default function BrowseNotes() {
                 </p>
               </div>
               <div className="mt-2 flex flex-col items-start gap-2 sm:mt-0 sm:items-end">
-                {downloadedIds.has(String(n._id)) && (
-                  <a
-                    href={`${getApiBase()}/notes/view/${n._id}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-800 hover:bg-slate-50"
+                {user && downloadedSet.has(String(n._id)) && (
+                  <button
+                    type="button"
+                    disabled={pdfBusyId === String(n._id)}
+                    onClick={() => handleViewPdf(n._id)}
+                    className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-60"
                   >
                     View PDF
-                  </a>
+                  </button>
                 )}
                 <Link
                   to={`/notes/${n._id}`}
